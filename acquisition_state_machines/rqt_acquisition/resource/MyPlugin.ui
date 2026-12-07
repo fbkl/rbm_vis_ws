@@ -6,8 +6,8 @@
 			<rect>
 				<x>0</x>
 				<y>0</y>
-				<width>704</width>
-				<height>650</height>
+				<width>720</width>
+				<height>870</height>
 			</rect>
 		</property>
 		<property name="windowTitle">
@@ -93,7 +93,7 @@
 					<rect>
 						<x>235</x>
 						<y>265</y>
-						<width>500</width>
+						<width>470</width>
 						<height>27</height>
 					</rect>
 				</property>
@@ -239,7 +239,7 @@
 					<x>210</x>
 					<y>350</y>
 					<width>502</width>
-					<height>320</height>
+					<height>215</height>
 				</rect>
 			</property>
 
@@ -380,6 +380,141 @@
 				</property>
 				<property name="placeholderText">
 					<string>Write down some description of the trial or note to be saved as metadata.</string>
+				</property>
+			</widget>
+		</widget>
+		<widget class="QGroupBox" name="ik_group">
+			<property name="title">
+				<string>IK control</string>
+			</property>
+			<property name="geometry">
+				<rect>
+					<x>210</x>
+					<y>575</y>
+					<width>502</width>
+					<height>280</height>
+				</rect>
+			</property>
+			<widget class="QLabel" name="ik_target_label">
+				<property name="geometry">
+					<rect>
+						<x>12</x>
+						<y>28</y>
+						<width>55</width>
+						<height>27</height>
+					</rect>
+				</property>
+				<property name="text">
+					<string>Target</string>
+				</property>
+			</widget>
+			<widget class="QComboBox" name="ik_target_combo">
+				<property name="geometry">
+					<rect>
+						<x>72</x>
+						<y>28</y>
+						<width>130</width>
+						<height>27</height>
+					</rect>
+				</property>
+				<property name="toolTip">
+					<string>Which IK nodes the buttons below talk to.</string>
+				</property>
+				<item><property name="text"><string>both</string></property></item>
+				<item><property name="text"><string>vicon only</string></property></item>
+				<item><property name="text"><string>vio only</string></property></item>
+			</widget>
+			<widget class="QLabel" name="ik_status_text">
+				<property name="geometry">
+					<rect>
+						<x>212</x>
+						<y>28</y>
+						<width>278</width>
+						<height>27</height>
+					</rect>
+				</property>
+				<property name="text">
+					<string>idle</string>
+				</property>
+			</widget>
+			<widget class="QPushButton" name="ik_disable_button">
+				<property name="geometry">
+					<rect>
+						<x>12</x>
+						<y>66</y>
+						<width>150</width>
+						<height>46</height>
+					</rect>
+				</property>
+				<property name="toolTip">
+					<string>ik/ik_disable - stop the solver so posing and calibration are not fought.</string>
+				</property>
+				<property name="text">
+					<string>1 &#8226; IK disable</string>
+				</property>
+			</widget>
+			<widget class="QPushButton" name="pose_it_button">
+				<property name="geometry">
+					<rect>
+						<x>172</x>
+						<y>66</y>
+						<width>150</width>
+						<height>46</height>
+					</rect>
+				</property>
+				<property name="toolTip">
+					<string>ik/pose_player/pose_it - assert the parked pose, arm joints and table.</string>
+				</property>
+				<property name="text">
+					<string>2 &#8226; Pose it</string>
+				</property>
+			</widget>
+			<widget class="QPushButton" name="ik_calibrate_button">
+				<property name="geometry">
+					<rect>
+						<x>12</x>
+						<y>120</y>
+						<width>150</width>
+						<height>46</height>
+					</rect>
+				</property>
+				<property name="toolTip">
+					<string>ik/calibrate - writes marker offsets against the pose the model holds RIGHT NOW.</string>
+				</property>
+				<property name="text">
+					<string>3 &#8226; Calibrate</string>
+				</property>
+			</widget>
+			<widget class="QPushButton" name="ik_enable_button">
+				<property name="geometry">
+					<rect>
+						<x>172</x>
+						<y>120</y>
+						<width>150</width>
+						<height>46</height>
+					</rect>
+				</property>
+				<property name="toolTip">
+					<string>ik/ik_enable - start the solver again.</string>
+				</property>
+				<property name="text">
+					<string>4 &#8226; IK enable</string>
+				</property>
+			</widget>
+			<widget class="QLabel" name="ik_hint_label">
+				<property name="geometry">
+					<rect>
+						<x>12</x>
+						<y>176</y>
+						<width>478</width>
+						<height>92</height>
+					</rect>
+				</property>
+				<property name="wordWrap">
+					<bool>true</bool>
+				</property>
+				<property name="text">
+					<string>Run them in that order. Calibrate writes marker offsets to match whatever pose the model holds at that instant, so with the IK live it has already dragged the pose off parked and you calibrate against a corrupted one.</string>
 				</property>
 			</widget>
 		</widget>

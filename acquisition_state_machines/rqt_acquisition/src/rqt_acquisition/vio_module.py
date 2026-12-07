@@ -15,6 +15,10 @@ import python_qt_binding.QtCore as QtCore
 from std_srvs.srv import Empty, EmptyResponse
 import subprocess
 from flexbe_msgs.msg import OutcomeRequest, BehaviorLog
+try:
+    from opensimrt_msgs.msg import CommonTimed
+except ImportError:  ## the panel still works, it just cannot tell you if ik is solving
+    CommonTimed = None
 from std_msgs.msg import String
 import traceback
 import glob
@@ -217,8 +221,23 @@ class VioPlugin(Plugin):
         self._widget.generate_lib_moment_arm_button.clicked[bool].connect(self._handle_lib_moment_clicked)
         self._widget.generate_action_notebook_button.clicked[bool].connect(self._generate_notebook_clicked)
         
-        self.calibration_ui.srv1_button.clicked[bool].connect(self._srv1_clicked)
-        self.calibration_ui.srv2_button.clicked[bool].connect(self._srv2_clicked)
+        ## IK / VIO control group. srv1/srv2 moved here out of Calibration.ui so the
+        ## whole sequence sits in one place, in state machine order.
+        ## These call the ik node services DIRECTLY, they do not go through flexbe.
+        ## That is deliberate: you need to be able to poke the sequence by hand when
+        ## the behaviour is blocked, or not running at all.
+        self._widget.reset_rovios_button.clicked[bool].connect(self._srv1_clicked)
+        self._widget.calib_markers_button.clicked[bool].connect(self._srv2_clicked)
+        self._widget.ik_disable_button.clicked[bool].connect(self._handle_ik_disable_clicked)
+        self._widget.pose_it_button.clicked[bool].connect(self._handle_pose_it_clicked)
+        self._widget.ik_calibrate_button.clicked[bool].connect(self._handle_ik_calibrate_clicked)
+        self._widget.ik_enable_button.clicked[bool].connect(self._handle_ik_enable_clicked)
+        self._widget.flexbe_continue_button.clicked[bool].connect(self._handle_flexbe_continue_clicked)
+        self._widget.flexbe_pose_button.clicked[bool].connect(self._handle_flexbe_pose_clicked)
+        self._widget.flexbe_enable_ik_button.clicked[bool].connect(self._handle_flexbe_enable_ik_clicked)
+        self.current_flexbe_state = ""
+        self.ik_watch = {}
+        self.ik_status_hold_until = 0.0
 
         self.flexbe_commander_publisher = rospy.Publisher("/flexbe/command/transition", OutcomeRequest, queue_size=1)
         self.state_subscriber           = rospy.Subscriber("/flexbe/behavior_update", String, callback=self.update_state, queue_size=1)
@@ -342,6 +361,11 @@ class VioPlugin(Plugin):
     def update_state(self, msg):
         self.disable_buttons()
         self._widget.current_state_text.setText("Current State:"+msg.data)
+        ## remember it so the Continue button knows what to force
+        self.current_flexbe_state = msg.data
+        leaf = msg.data.strip("/").split("/")[-1]
+        self._widget.flexbe_continue_button.setText(
+            ("\u25b6 Continue: " + leaf) if leaf else "\u25b6 Continue")
         if msg.data == "/Get_Ready_For_Calibration":
             self.calibration_ui.calibrate_button.setEnabled(True)
         if msg.data == "/Start_Recording_Question_Mark":
@@ -539,6 +563,7 @@ class VioPlugin(Plugin):
 
     def timerEvent(self):
         #rospy.loginfo("timerEvent triggered")
+        self._update_ik_status()
         self._widget.update()
 
     def _generate_notebook_clicked(self):
@@ -706,7 +731,7 @@ class VioPlugin(Plugin):
             traceback.print_exception()
     
     def _srv1_clicked(self): ###eh this is different!
-        rospy.loginfo("calibration_ui.srv1_button clicked!")
+        rospy.loginfo("reset_rovios_button clicked!")
         try:
             for some_srv in self.reset_rov:
                 some_srv()
@@ -714,13 +739,145 @@ class VioPlugin(Plugin):
             traceback.print_exception()
     
     def _srv2_clicked(self): ###eh this is different!
-        rospy.loginfo("calibration_ui.srv2_button clicked!")
+        rospy.loginfo("calib_markers_button clicked!")
         try:
             for some_srv in self.calib_rov:
                 some_srv()
             
         except:
             traceback.print_exception()
+
+    ## ------------------------------------------------------------------
+    ## IK / VIO control
+    ## ------------------------------------------------------------------
+
+    IK_NAMESPACES = {
+        "both":       ["/vicon/ik", "/vio/ik"],
+        "vicon only": ["/vicon/ik"],
+        "vio only":   ["/vio/ik"],
+    }
+
+    def _ik_namespaces(self):
+        choice = self._widget.ik_target_combo.currentText()
+        if choice not in self.IK_NAMESPACES:
+            rospy.logerr("ik_target_combo says %s, which is not in IK_NAMESPACES", choice)
+            return []
+        return self.IK_NAMESPACES[choice]
+
+    def _set_ik_status(self, text, hold=5.0):
+        """Show text, and keep the live solving/frozen readout off it for `hold` seconds."""
+        self._widget.ik_status_text.setText(text)
+        self.ik_status_hold_until = rospy.get_time() + hold
+
+    def _call_ik_service(self, suffix, label):
+        """Call <namespace>/<suffix> as std_srvs/Empty on every selected namespace.
+
+        Deliberately not a flexbe transition: this is the manual override.
+        """
+        namespaces = self._ik_namespaces()
+        if not namespaces:
+            self._set_ik_status("%s: no target selected" % label)
+            return
+        ok, failed = [], []
+        for namespace in namespaces:
+            service_name = namespace + "/" + suffix
+            try:
+                rospy.wait_for_service(service_name, timeout=1.0)
+                rospy.ServiceProxy(service_name, Empty)()
+                ok.append(namespace)
+            except rospy.ROSException:
+                failed.append(namespace + " (absent)")
+            except rospy.ServiceException:
+                failed.append(namespace + " (raised)")
+                traceback.print_exc()
+            except Exception:
+                failed.append(namespace + " (?)")
+                traceback.print_exc()
+        if failed:
+            self._set_ik_status("%s FAILED on %s" % (label, ", ".join(failed)))
+            rospy.logerr("%s failed on %s", label, ", ".join(failed))
+        else:
+            self._set_ik_status("%s ok on %s" % (label, ", ".join(ok)))
+            rospy.loginfo("%s ok on %s", label, ", ".join(ok))
+
+    def _handle_ik_disable_clicked(self):   self._call_ik_service("ik_disable", "ik_disable")
+    def _handle_pose_it_clicked(self):      self._call_ik_service("pose_player/pose_it", "pose_it")
+    def _handle_ik_calibrate_clicked(self): self._call_ik_service("calibrate", "calibrate")
+    def _handle_ik_enable_clicked(self):    self._call_ik_service("ik_enable", "ik_enable")
+
+    ## ---- flexbe transitions -------------------------------------------
+
+    def _publish_flexbe_outcome(self, target, outcome=0):
+        if not target:
+            self._set_ik_status("no current state to force")
+            return
+        try:
+            command_msg = OutcomeRequest()
+            command_msg.outcome = outcome
+            command_msg.target = target
+            self.flexbe_commander_publisher.publish(command_msg)
+            self._set_ik_status("forced %s -> outcome %d" % (target, outcome))
+            rospy.loginfo("forced flexbe state %s to outcome %d", target, outcome)
+        except Exception:
+            traceback.print_exc()
+
+    def _handle_flexbe_continue_clicked(self):
+        """Force outcome 0 of whatever state the behaviour is sitting in.
+
+        Covers every Autonomy.Full block without needing a button per state.
+        """
+        self._publish_flexbe_outcome(self.current_flexbe_state.strip("/").split("/")[-1])
+
+    def _handle_flexbe_pose_clicked(self):     self._publish_flexbe_outcome("Pose_Parked_Iks")
+    def _handle_flexbe_enable_ik_clicked(self): self._publish_flexbe_outcome("Enable_IK")
+
+    ## ---- is ik actually solving? ---------------------------------------
+
+    def _ik_watcher(self, namespace):
+        """Lazily watch <namespace>/output and remember when the solution last moved."""
+        if namespace in self.ik_watch:
+            return self.ik_watch[namespace]
+        state = {"last": None, "changed_at": 0.0, "seen_at": 0.0, "sub": None}
+        self.ik_watch[namespace] = state
+        if CommonTimed is None:
+            return state
+
+        def cb(msg, state=state):
+            now = rospy.get_time()
+            state["seen_at"] = now
+            data = list(msg.data)
+            if state["last"] is not None and len(data) == len(state["last"]):
+                ## the pose player republishes one constant pose, bit for bit.
+                ## a solver cannot do that: marker noise alone moves the solution
+                ## every single frame. so any change at all means it is solving.
+                if max(abs(a - b) for a, b in zip(data, state["last"])) > 1e-9:
+                    state["changed_at"] = now
+            state["last"] = data
+
+        try:
+            state["sub"] = rospy.Subscriber(namespace + "/output", CommonTimed, cb, queue_size=1)
+        except Exception:
+            traceback.print_exc()
+        return state
+
+    def _update_ik_status(self):
+        if rospy.get_time() < self.ik_status_hold_until:
+            return
+        if CommonTimed is None:
+            self._widget.ik_status_text.setText("no opensimrt_msgs, cannot tell")
+            return
+        bits = []
+        now = rospy.get_time()
+        for namespace in self._ik_namespaces():
+            state = self._ik_watcher(namespace)
+            short = namespace.strip("/").split("/")[0]
+            if now - state["seen_at"] > 2.0:
+                bits.append("%s: silent" % short)
+            elif now - state["changed_at"] < 2.0:
+                bits.append("%s: solving" % short)
+            else:
+                bits.append("%s: frozen" % short)
+        self._widget.ik_status_text.setText("   ".join(bits) if bits else "idle")
 
     def eventFilter(self, source, event):
         rospy.logdebug("something")
@@ -762,6 +919,9 @@ class VioPlugin(Plugin):
     def shutdown_plugin(self):
         # TODO unregister all publishers here
         self.flexbe_commander_publisher.unregister()
+        for state in getattr(self, "ik_watch", {}).values():
+            if state.get("sub") is not None:
+                state["sub"].unregister()
         self.sr.shutdown()
         self.sp.shutdown()
         self.sw.shutdown()

@@ -187,6 +187,16 @@ class MyPlugin(Plugin):
 
         self._widget.generate_lib_moment_arm_button.clicked[bool].connect(self._handle_lib_moment_clicked)
         self._widget.generate_action_notebook_button.clicked[bool].connect(self._generate_notebook_clicked)
+
+        ## IK control: these call the ik node services DIRECTLY, they do not go
+        ## through flexbe. That is deliberate. The whole point is to be able to
+        ## poke the sequence by hand when the state machine is not running, or
+        ## when you want to recalibrate without walking the behaviour round the
+        ## recording loop.
+        self._widget.ik_disable_button.clicked[bool].connect(self._handle_ik_disable_clicked)
+        self._widget.pose_it_button.clicked[bool].connect(self._handle_pose_it_clicked)
+        self._widget.ik_calibrate_button.clicked[bool].connect(self._handle_ik_calibrate_clicked)
+        self._widget.ik_enable_button.clicked[bool].connect(self._handle_ik_enable_clicked)
         
 
         self.flexbe_commander_publisher = rospy.Publisher("/flexbe/command/transition", OutcomeRequest, queue_size=1)
@@ -603,6 +613,69 @@ class MyPlugin(Plugin):
             #self._widget.model_group.setEnabled(Falseart)
         except:
             traceback.print_exception()
+
+    ## ------------------------------------------------------------------
+    ## IK control
+    ## ------------------------------------------------------------------
+
+    IK_NAMESPACES = {
+        "both":       ["/vicon/ik", "/vio/ik"],
+        "vicon only": ["/vicon/ik"],
+        "vio only":   ["/vio/ik"],
+    }
+
+    def _ik_namespaces(self):
+        choice = self._widget.ik_target_combo.currentText()
+        ## an unknown entry means someone edited the .ui and not this dict, so
+        ## say so loudly rather than silently talking to the wrong node
+        if choice not in self.IK_NAMESPACES:
+            rospy.logerr("ik_target_combo says %s, which is not in IK_NAMESPACES", choice)
+            return []
+        return self.IK_NAMESPACES[choice]
+
+    def _call_ik_service(self, suffix, label):
+        """Call <ns>/<suffix> as std_srvs/Empty on every selected namespace.
+
+        Blocks the GUI thread for up to timeout seconds per service. These are
+        Empty services that return immediately, so that is a bounded stall and
+        not worth a worker thread, but it IS why the timeout is short.
+        """
+        namespaces = self._ik_namespaces()
+        if not namespaces:
+            self._widget.ik_status_text.setText("%s: no target selected" % label)
+            return
+        ok, failed = [], []
+        for namespace in namespaces:
+            service_name = namespace + "/" + suffix
+            try:
+                rospy.wait_for_service(service_name, timeout=1.0)
+                caller = rospy.ServiceProxy(service_name, Empty)
+                caller()
+                rospy.loginfo("%s: called %s", label, service_name)
+                ok.append(namespace)
+            except rospy.ROSException:
+                rospy.logwarn("%s: %s did not show up", label, service_name)
+                failed.append(namespace + " (absent)")
+            except rospy.ServiceException as e:
+                rospy.logerr("%s: %s raised %s", label, service_name, e)
+                failed.append(namespace + " (raised)")
+        if failed:
+            self._widget.ik_status_text.setText("%s: ok %s / FAILED %s"
+                                                % (label, ",".join(ok) or "-", ",".join(failed)))
+        else:
+            self._widget.ik_status_text.setText("%s: ok on %s" % (label, ", ".join(ok)))
+
+    def _handle_ik_disable_clicked(self):
+        self._call_ik_service("ik_disable", "ik_disable")
+
+    def _handle_pose_it_clicked(self):
+        self._call_ik_service("pose_player/pose_it", "pose_it")
+
+    def _handle_ik_calibrate_clicked(self):
+        self._call_ik_service("calibrate", "calibrate")
+
+    def _handle_ik_enable_clicked(self):
+        self._call_ik_service("ik_enable", "ik_enable")
 
     def eventFilter(self, source, event):
         rospy.logdebug("something")
